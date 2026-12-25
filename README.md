@@ -29,11 +29,16 @@ ArmoraAuth-Cpp-Example/
 ├── ArmoraAuthExample/
 │   ├── ArmoraAuthExample.vcxproj       # MSBuild project (C++20, WinHTTP libs)
 │   ├── ArmoraAuthExample.vcxproj.filters
-│   └── main.cpp                        # Complete login / license / watchdog example
+│   └── main.cpp                        # Complete login / license / HardenedAuth + OBF example
 └── include/
-    └── ArmoraAuth/
-        ├── auth.hpp                    # Armora::api WinHTTP client
-        └── json.hpp                    # nlohmann::json single-header parser
+    ├── ArmoraAuth/
+    │   ├── auth.hpp                    # Armora::api WinHTTP client
+    │   └── json.hpp                    # nlohmann::json single-header parser
+    ├── Obf/
+    │   ├── obfusheader.h               # OBF() compile-time obfuscation macros
+    │   └── skStr.h                     # skCrypt() compile-time string encryption
+    └── Protection/
+        └── HardenedAuth.hpp            # HWID-sealed session, .text SHA-256 & anti-debug watchdog
 ```
 
 ---
@@ -42,14 +47,14 @@ ArmoraAuth-Cpp-Example/
 
 ### 1. Configure Credentials
 
-Open `ArmoraAuthExample/main.cpp` and replace the placeholder constants with your Armora Auth dashboard values:
+Open `ArmoraAuthExample/main.cpp` and replace the encrypted placeholder strings with your Armora Auth dashboard values:
 
 ```cpp
-static const std::string APP_NAME    = "YOUR_APP_NAME";
-static const std::string OWNER_ID    = "YOUR_OWNER_ID";
-static const std::string APP_SECRET  = "YOUR_APP_SECRET";
-static const std::string APP_VERSION = "1.0";
-static const std::string AUTH_URL    = "https://auth.armora.online";
+const std::string appName    = skCrypt("YOUR_APP_NAME").decrypt();
+const std::string ownerId    = skCrypt("YOUR_OWNER_ID").decrypt();
+const std::string appSecret  = skCrypt("YOUR_APP_SECRET").decrypt();
+const std::string appVersion = skCrypt("1.0").decrypt();
+const std::string authUrl    = skCrypt("https://auth.armora.online").decrypt();
 ```
 
 ### 2. Build with Visual Studio 2022
@@ -86,14 +91,16 @@ app.login("username", "password");
 // or:
 app.license("LICENSE-KEY-HERE");
 
-// 3. Inspect user & subscription state
+// 3. Seal HWID-bound session & bind HardenedAuth heartbeat
 if (app.response.success) {
-    // app.user_data.username, app.user_data.hwid, app.user_data.subscriptions
-    app.check();           // Verify active session
-    app.start_watchdog();  // Background session watchdog
+    HardenedAuth::SealSession(app.user_data.username);
+    HardenedAuth::SetHeartbeatCallback([&]() { app.check(); return app.response.success; });
+    HardenedAuth::StartHardenedWatchdog();
+    // Hot-path check: HardenedAuth::ValidateFeatureAccess(app.response.success)
 }
 
 // 4. Clean logout on exit
+HardenedAuth::InvalidateSession();
 app.logout();
 ```
 

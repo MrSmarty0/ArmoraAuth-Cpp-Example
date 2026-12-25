@@ -17,5 +17,6 @@ if (WIN32)
         winhttp
         advapi32
         ole32
+        bcrypt
     )
 endif()

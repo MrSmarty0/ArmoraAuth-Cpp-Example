@@ -1,28 +1,36 @@
 #include <iostream>
 #include <string>
-#include <ArmoraAuth/auth.hpp>
 
-// Replace these with your Armora Auth dashboard application credentials
-static const std::string APP_NAME    = "YOUR_APP_NAME";
-static const std::string OWNER_ID    = "YOUR_OWNER_ID";
-static const std::string APP_SECRET  = "YOUR_APP_SECRET";
-static const std::string APP_VERSION = "1.0";
-static const std::string AUTH_URL    = "https://auth.armora.online";
+#include <ArmoraAuth/auth.hpp>
+#include <Obf/obfusheader.h>
+#include <Obf/skStr.h>
+#include <Protection/HardenedAuth.hpp>
 
 int main() {
-    Armora::api ArmoraApp(APP_NAME, OWNER_ID, APP_SECRET, APP_VERSION, AUTH_URL);
+    // 1. Start anti-debug / .text integrity watchdog & hide main thread from debuggers
+    HardenedAuth::HideCurrentThreadFromDebugger();
+    HardenedAuth::StartHardenedWatchdog();
 
-    std::cout << "[*] Initializing Armora Auth...\n";
+    // 2. Decrypt application credentials at runtime via skCrypt (never stored in plaintext)
+    const std::string appName    = skCrypt("YOUR_APP_NAME").decrypt();
+    const std::string ownerId    = skCrypt("YOUR_OWNER_ID").decrypt();
+    const std::string appSecret  = skCrypt("YOUR_APP_SECRET").decrypt();
+    const std::string appVersion = skCrypt("1.0").decrypt();
+    const std::string authUrl    = skCrypt("https://auth.armora.online").decrypt();
+
+    Armora::api ArmoraApp(appName, ownerId, appSecret, appVersion, authUrl);
+
+    std::cout << OBF("[*] Initializing Armora Auth...\n");
     ArmoraApp.init();
     if (!ArmoraApp.response.success) {
-        std::cerr << "[-] Init failed: " << ArmoraApp.response.message << "\n";
+        std::cerr << OBF("[-] Init failed: ") << ArmoraApp.response.message << "\n";
         return 1;
     }
-    std::cout << "[+] Initialized: " << ArmoraApp.app_data.displayName
+    std::cout << OBF("[+] Initialized: ") << ArmoraApp.app_data.displayName
               << " (v" << ArmoraApp.app_data.version << ")\n";
 
     if (ArmoraApp.check_for_update()) {
-        std::cout << "[!] Update available: " << ArmoraApp.app_data.downloadLink << "\n";
+        std::cout << OBF("[!] Update available: ") << ArmoraApp.app_data.downloadLink << "\n";
     }
 
     std::cout << "\nSelect auth mode:\n"
@@ -45,16 +53,28 @@ int main() {
         std::cin >> key;
         ArmoraApp.license(key);
     } else {
-        std::cerr << "[-] Invalid option.\n";
+        std::cerr << OBF("[-] Invalid option.\n");
         return 1;
     }
 
     if (!ArmoraApp.response.success) {
-        std::cerr << "[-] Auth failed: " << ArmoraApp.response.message << "\n";
+        std::cerr << OBF("[-] Auth failed: ") << ArmoraApp.response.message << "\n";
         return 1;
     }
 
-    std::cout << "\n[+] Authenticated!\n"
+    // 3. Seal HWID-bound session & bind server heartbeat callback
+    HardenedAuth::SealSession(ArmoraApp.user_data.username);
+    HardenedAuth::SetHeartbeatCallback([&]() {
+        ArmoraApp.check();
+        return ArmoraApp.response.success;
+    });
+
+    if (!HardenedAuth::ValidateFeatureAccess(ArmoraApp.response.success)) {
+        std::cerr << OBF("[-] Session validation failed.\n");
+        return 1;
+    }
+
+    std::cout << OBF("\n[+] Authenticated & Session Sealed!\n")
               << "    Username : " << ArmoraApp.user_data.username << "\n"
               << "    HWID     : " << ArmoraApp.user_data.hwid << "\n"
               << "    IP       : " << ArmoraApp.user_data.ip << "\n";
@@ -63,14 +83,13 @@ int main() {
         std::cout << "    Sub      : " << sub.name << " (Expires: " << sub.expiry << ")\n";
     }
 
-    // Optional: verify active session & start background watchdog
-    ArmoraApp.check();
     ArmoraApp.start_watchdog();
 
     std::cout << "\n[*] Session active. Press Enter to logout and exit...\n";
     std::cin.ignore();
     std::cin.get();
 
+    HardenedAuth::InvalidateSession();
     ArmoraApp.logout();
     return 0;
 }
