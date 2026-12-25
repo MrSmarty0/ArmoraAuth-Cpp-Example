@@ -1,0 +1,15 @@
+.vs/
+build/
+out/
+x64/
+Debug/
+Release/
+*.user
+*.suo
+*.aps
+*.ipch
+*.pdb
+*.obj
+*.tlog
+*.log
+*.exe
